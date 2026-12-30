@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block content %}
+<h1 class="sr-only">Товары и прибыль</h1>
+<section class="snapshot" aria-label="Итоги по всем товарам">
+  <div><span>Товаров</span><strong>{{ count }}</strong></div>
+  <div><span>Выручка</span><strong>{{ totals.revenue|money0 }}</strong></div>
+  <div><span>Прибыль</span><strong class="{{ 'neg' if totals.profit < 0 else 'pos' }}">{{ totals.profit|money0 }}</strong></div>
+  <div><span>Реклама</span><strong>{{ totals.ad_spend|money0 }}</strong></div>
+  {% if risky %}
+  <div class="snapshot-alert {{ 'snapshot-alert-warn' if not has_danger else 'snapshot-alert-danger' }}">
+    <span>С рисками</span><strong>{{ risky }}</strong>
+  </div>
+  {% else %}
+  <div class="snapshot-ok"><span>Риски</span><strong>не найдены</strong></div>
+  {% endif %}
+</section>
+
+{% if page_rows %}
+<div class="sort-mobile">
+  <label for="sort-mobile">Сортировка
+    <select id="sort-mobile">
+      <option value="0">Товар</option>
+      <option value="1">Цена</option>
+      <option value="2">Продано / остаток</option>
+      <option value="3">Реклама</option>
+      <option value="4">Выручка</option>
+      <option value="5">Прибыль</option>
+    </select>
+  </label>
+  <button type="button" id="sort-dir" class="btn btn-ghost" data-dir="asc">↑ по возрастанию</button>
+</div>
+{% endif %}
+<section class="ledger-wrap">
+  <table class="ledger">
+    <caption class="sr-only">Товары: цена, продажи, остаток, реклама, прибыль и риски</caption>
+    <thead>
+      <tr>
+        <th scope="col" aria-sort="none"><button type="button" class="sort-btn" data-sort-col="0">Товар</button></th>
+        <th scope="col" class="num" aria-sort="none"><button type="button" class="sort-btn" data-sort-col="1">Цена</button></th>
+        <th scope="col" class="num" aria-sort="none"><button type="button" class="sort-btn" data-sort-col="2">Продано / остаток</button></th>
+        <th scope="col" class="num" aria-sort="none"><button type="button" class="sort-btn" data-sort-col="3">Реклама</button></th>
+        <th scope="col" class="num col-revenue" aria-sort="none"><button type="button" class="sort-btn" data-sort-col="4">Выручка</button></th>
+        <th scope="col" class="num" aria-sort="none"><button type="button" class="sort-btn" data-sort-col="5">Прибыль</button></th>
+        <th scope="col"><span class="sr-only">Действия</span></th>
+      </tr>
+    </thead>
+    <tbody>
+    {% for row in page_rows %}
+      {% set p = row.p %}{% set m = row.m %}
+      <tr class="product-row{{ ' row-inactive' if not p.active }}">
+        <td class="product-cell" data-sort="{{ p.name }}">
+          <div class="product-id">
+            <img class="thumb" src="{{ url_for('product_photo', pid=p.id, v=p.photo) }}" alt="" loading="lazy" width="46" height="46">
+            <div>
+              {% if p.active %}
+              <a class="product-name" href="{{ url_for('product_edit', pid=p.id) }}">{{ p.name }}</a>
+              {% else %}
+              <span class="product-name product-name-locked" aria-disabled="true">{{ p.name }}</span>
+              <span class="inactive-tag">Не в продаже</span>
+              {% endif %}
+              <span class="meta">{{ p.marketplace }} · размещён {{ p.date_added }} · {{ m.days }} дн.</span>
+            </div>
+          </div>
+        </td>
+        <td class="num" data-label="Цена" data-sort="{{ p.price }}">
+          <span class="figure">{{ p.price|money0 }}</span>
+          <span class="meta">на руки {{ p.price_after_commission|money0 }}</span>
+        </td>
+        <td class="num" data-label="Продано / остаток" data-sort="{{ p.sold_qty }}">
+          <span class="figure">{{ p.sold_qty }} шт.</span>
+          <span class="meta {{ 'meta-warn' if p.stock_qty == 0 or (m.stock_days is not none and m.stock_days < 14) }}">
+            остаток {{ p.stock_qty }}{% if m.stock_days is not none %} ·
+            {% if m.stock_days < 1 %}меньше дня{% else %}~{{ m.stock_days|num0 }} дн.{% endif %}{% endif %}
+          </span>
+        </td>
+        <td class="num" data-label="Реклама" data-sort="{{ p.ad_spend }}">
+          <span class="figure">{{ p.ad_spend|money0 }}</span>
+          {% if m.ad_share is not none %}<span class="meta">ДРР {{ m.ad_share|pct }}</span>{% endif %}
+        </td>
+        <td class="num col-revenue" data-label="Выручка" data-sort="{{ m.revenue }}"><span class="figure">{{ m.revenue|money0 }}</span></td>
+        <td class="num profit-cell" data-label="Прибыль" data-sort="{{ m.profit }}">
+          <span class="profit {{ 'neg' if m.profit < 0 else 'pos' }}">{{ m.profit|money0 }}</span>
+          {% if m.margin is not none %}<span class="meta">маржа {{ m.margin|pct }}</span>{% endif %}
+        </td>
+        <td class="actions">
+          {% if p.active %}
+          <form class="delete-form" method="post" action="{{ url_for('product_delete', pid=p.id) }}" onsubmit="return confirm('Удалить товар, его историю выручки и фото?')">
+            <button class="btn btn-danger" type="submit">Удалить</button>
+          </form>
+          {% else %}
+          <form method="post" action="{{ url_for('product_activate', pid=p.id) }}">
+            <button class="btn btn-ghost" type="submit">Вернуть в продажу</button>
+          </form>
+          {% endif %}
+        </td>
+      </tr>
+      <tr class="advice-row{{ ' row-inactive' if not p.active }}">
+        <td colspan="7">
+          <ul class="signals" aria-label="Риски товара {{ p.name }}">
+          {% if row.risks %}
+            {% for a in row.risks %}
+            <li class="signal signal-{{ a.level }}">{{ a.text }}</li>
+            {% endfor %}
+          {% else %}
+            <li class="signal signal-ok">Без явных рисков</li>
+          {% endif %}
+          </ul>
+        </td>
+      </tr>
+    {% else %}
+      <tr class="empty-row">
+        <td colspan="7" class="empty">
+          <p>Пока нет товаров. Добавьте первый — расчёты, риски и подсказки появятся сразу.</p>
+          <a class="btn btn-primary" href="{{ url_for('product_new') }}">+ Добавить товар</a>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+    {% if page_rows %}
+    <tfoot>
+      <tr>
+        <td>Итого · {{ count }} {{ 'товар' if count % 10 == 1 and count % 100 != 11 else 'товаров' }}</td>
+        <td></td>
+        <td></td>
+        <td class="num">{{ totals.ad_spend|money0 }}</td>
+        <td class="num col-revenue">{{ totals.revenue|money0 }}</td>
+        <td class="num"><span class="profit {{ 'neg' if totals.profit < 0 else 'pos' }}">{{ totals.profit|money0 }}</span></td>
+        <td></td>
+      </tr>
+    </tfoot>
+    {% endif %}
+  </table>
+</section>
+
+{% if pages > 1 %}
+<nav class="pager" aria-label="Страницы товаров">
+  {% if page > 1 %}<a class="pager-btn" href="{{ url_for('index', page=page-1) }}">← Назад</a>{% endif %}
+  {% for n in range(1, pages + 1) %}
+    {% if n == page %}
+    <span class="pager-btn active" aria-current="page">{{ n }}</span>
+    {% else %}
+    <a class="pager-btn" href="{{ url_for('index', page=n) }}">{{ n }}</a>
+    {% endif %}
+  {% endfor %}
+  {% if page < pages %}<a class="pager-btn" href="{{ url_for('index', page=page+1) }}">Вперёд →</a>{% endif %}
+  <span class="pager-info">Показаны {{ page_rows|length }} из {{ count }}</span>
+</nav>
+{% endif %}
+
+{% if months %}
+<section class="months">
+  <h2>Выручка по месяцам</h2>
+  <ol class="month-list">
+  {% for month, data in months %}
+    <li>
+      <span>{{ month }} · {{ data.units }} шт.</span>
+      <strong>{{ data.revenue|money0 }}{% if data.change_pct is not none %} <em class="month-delta {{ 'pos' if data.change_pct > 0 else 'neg' if data.change_pct < 0 else '' }}">{{ data.change_pct|signed_pct }}</em>{% endif %}</strong>
+    </li>
+  {% endfor %}
+  </ol>
+</section>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='sort.js') }}" defer></script>
+{% endblock %}

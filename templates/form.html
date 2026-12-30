@@ -1,0 +1,275 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Новый товар' if mode == 'new' else 'Редактировать: ' ~ product.name }} — Полка{% endblock %}
+{% block content %}
+{% set locked = mode == 'edit' and product and not product.active %}
+<a class="back-link" href="{{ url_for('index') }}">← Все товары</a>
+<div class="form-layout{{ ' form-locked' if locked }}">
+  <section class="card{{ ' card-inactive' if locked }}">
+    <h1>{% if locked %}{{ product.name }}{% else %}{{ 'Новый товар' if mode == 'new' else 'Редактировать товар' }}{% endif %}</h1>
+
+    {% if locked %}
+    <div class="inactive-bar" role="status">
+      <div>
+        <span class="locked-mark">Не в продаже</span>
+        <p>Карточка неактивна: поля ввода заблокированы. Верните товар в продажу, чтобы снова менять цену, остатки, рекламу и историю.</p>
+      </div>
+      <form method="post" action="{{ url_for('product_activate', pid=product.id) }}">
+        <input type="hidden" name="next" value="edit">
+        <button class="btn btn-return" type="submit">Вернуть в продажу</button>
+      </form>
+    </div>
+    {% endif %}
+
+    <div class="live-strip" aria-live="polite">
+      <span>Прибыль <strong data-bind="profit" class="{{ 'neg' if preview.metrics.profit_neg else 'pos' }}">{{ preview.metrics.profit }}</strong></span>
+      <span>Маржа <strong data-bind="margin">{{ preview.metrics.margin }}</strong></span>
+      <span>Запас <strong data-bind="stock_days">{{ preview.metrics.stock_days }}</strong></span>
+    </div>
+
+    {% if errors %}
+      <div class="errors" role="alert">
+        <p>Не удалось сохранить — проверьте поля:</p>
+        <ul>
+        {% for e in errors %}<li>{{ e }}</li>{% endfor %}
+        </ul>
+      </div>
+    {% endif %}
+    <form method="post" id="product-form" enctype="multipart/form-data" novalidate autocomplete="off"
+          data-calc-url="{{ url_for('api_calculate', pid=product.id) if product else url_for('api_calculate') }}"
+          data-active-url="{{ url_for('product_set_active', pid=product.id) if product else '' }}">
+      <fieldset class="product-fields"{% if locked %} disabled{% endif %}>
+      <div class="switch-field field-wide">
+        <label class="switch-control">
+          <input type="checkbox" name="active" value="1"{% if form.get('active') %} checked{% endif %}>
+          <span class="switch-ui" aria-hidden="true"></span>
+          <span class="switch-copy">
+            <strong>В продаже</strong>
+            <span class="hint">Снимите галочку, чтобы снять товар с продажи: на главной его строка станет серой, а редактирование заблокируется.</span>
+          </span>
+        </label>
+      </div>
+      <label class="field field-wide">Название
+        <input name="name" value="{{ form.get('name', '') }}" required maxlength="200" placeholder="Термокружка 450 мл" aria-describedby="tip-name" autocomplete="off">
+        <span class="field-tip" id="tip-name" data-tip-for="name" role="tooltip"></span>
+      </label>
+      <label class="field">Маркетплейс
+        <input name="marketplace" value="{{ form.get('marketplace', '') }}" list="marketplaces" required placeholder="Wildberries" aria-describedby="tip-marketplace" autocomplete="off">
+        <datalist id="marketplaces">
+          <option value="Wildberries">
+          <option value="Ozon">
+          <option value="Яндекс Маркет">
+        </datalist>
+        <span class="field-tip" id="tip-marketplace" data-tip-for="marketplace" role="tooltip"></span>
+      </label>
+      <label class="field">Дата размещения
+        <input type="date" name="date_added" value="{{ form.get('date_added', '') }}" max="{{ today }}" required aria-describedby="tip-date_added" autocomplete="off">
+        <span class="field-tip" id="tip-date_added" data-tip-for="date_added" role="tooltip"></span>
+      </label>
+      <label class="field">Цена, ₽
+        <input name="price" value="{{ form.get('price', '') }}" inputmode="decimal" required placeholder="1290,00" aria-describedby="tip-price" autocomplete="off">
+        <span class="field-tip" id="tip-price" data-tip-for="price" role="tooltip"></span>
+      </label>
+      <label class="field">Комиссия, %
+        <input name="commission_pct" value="{{ form.get('commission_pct', '') }}" inputmode="decimal" required placeholder="15" aria-describedby="tip-commission_pct" autocomplete="off">
+        <span class="field-tip" id="tip-commission_pct" data-tip-for="commission_pct" role="tooltip"></span>
+      </label>
+      <label class="field">Себестоимость, ₽
+        <input name="cost_price" value="{{ form.get('cost_price', '') }}" inputmode="decimal" required placeholder="520,00" aria-describedby="tip-cost_price" autocomplete="off">
+        <span class="field-tip" id="tip-cost_price" data-tip-for="cost_price" role="tooltip"></span>
+      </label>
+      <label class="field">Логистика на штуку, ₽
+        <input name="logistics_cost" value="{{ form.get('logistics_cost', '') }}" inputmode="decimal" required placeholder="85,00" aria-describedby="tip-logistics_cost" autocomplete="off">
+        <span class="field-tip" id="tip-logistics_cost" data-tip-for="logistics_cost" role="tooltip"></span>
+      </label>
+      <label class="field">Продано, шт.
+        <input name="sold_qty" value="{{ form.get('sold_qty', '') }}" inputmode="numeric" required placeholder="0" aria-describedby="tip-sold_qty" autocomplete="off">
+        <span class="field-tip" id="tip-sold_qty" data-tip-for="sold_qty" role="tooltip"></span>
+      </label>
+      <label class="field">Остаток, шт.
+        <input name="stock_qty" value="{{ form.get('stock_qty', '') }}" inputmode="numeric" required placeholder="0" aria-describedby="tip-stock_qty" autocomplete="off">
+        <span class="field-tip" id="tip-stock_qty" data-tip-for="stock_qty" role="tooltip"></span>
+      </label>
+      <label class="field">Срок поставки, дней
+        <input name="delivery_days" value="{{ form.get('delivery_days', '') }}" inputmode="numeric" placeholder="необязательно" aria-describedby="tip-delivery_days" autocomplete="off">
+        <span class="field-tip" id="tip-delivery_days" data-tip-for="delivery_days" role="tooltip"></span>
+      </label>
+      <label class="field field-wide">Реклама и продвижение, ₽
+        <input name="ad_spend" value="{{ form.get('ad_spend', '') }}" inputmode="decimal" required placeholder="0,00" aria-describedby="tip-ad_spend" autocomplete="off">
+        <span class="field-tip" id="tip-ad_spend" data-tip-for="ad_spend" role="tooltip"></span>
+      </label>
+
+      <div class="field field-wide photo-field">
+        <label class="field-label" for="photo-input">Фото товара</label>
+        <div class="photo-edit">
+          <img class="form-photo" id="photo-preview"
+               src="{{ photo_url }}"
+               data-original="{{ photo_url }}"
+               data-placeholder="{{ url_for('placeholder_photo') }}"
+               alt="Фото товара" width="96" height="96">
+          <div class="photo-controls">
+            <input type="file" name="photo" id="photo-input" accept="image/jpeg,image/png,image/webp,image/gif">
+            <p class="hint">JPG, PNG, WEBP или GIF до 5 МБ. Без фото покажем заглушку с инициалами.</p>
+            {% if product and product.photo %}
+              <label class="check"><input type="checkbox" name="remove_photo" value="1"> Убрать фото — показывать заглушку</label>
+            {% endif %}
+            <p class="hint photo-error" id="photo-error" role="alert"></p>
+          </div>
+        </div>
+      </div>
+
+      <p class="hint field-wide">Цена после комиссии считается сама: цена × (1 − комиссия / 100). Дроби — через запятую или точку; буквы в числовые поля не вводятся. Подсказка под полем появляется при фокусе.</p>
+      <div class="form-actions field-wide">
+        <button class="btn btn-primary" type="submit"{% if locked %} disabled{% endif %}>{{ 'Добавить товар' if mode == 'new' else 'Сохранить изменения' }}</button>
+        <a class="btn btn-ghost" href="{{ url_for('index') }}">{{ '← Все товары' if locked else 'Отмена' }}</a>
+      </div>
+      </fieldset>
+    </form>
+    {% if mode == 'edit' %}
+      <form method="post" action="{{ url_for('product_telegram_send', pid=product.id) }}" class="product-telegram-form">
+        <button class="btn btn-ghost" type="submit">Отправить сводку в Telegram</button>
+      </form>
+      {% if not locked %}
+      <form method="post" action="{{ url_for('product_delete', pid=product.id) }}" class="delete-form" onsubmit="return confirm('Удалить товар и его историю выручки?')">
+        <button class="btn btn-danger" type="submit">Удалить товар</button>
+      </form>
+      {% endif %}
+    {% endif %}
+  </section>
+
+  <aside class="side">
+    <section class="card">
+      <h2>Что делать с товаром</h2>
+      <p class="recommendation recommendation-{{ preview.recommendation.level }}" data-recommendation aria-live="polite">{{ preview.recommendation.text }}</p>
+      <p class="hint">Совет пересчитывается по текущим полям и истории продаж.</p>
+    </section>
+
+    <section class="card">
+      <h2>Экономика товара <span class="live-badge{{ ' off' if locked }}" data-live-badge>{{ 'неактивно' if locked else 'онлайн' }}</span></h2>
+      <dl class="stats">
+        <div class="stat-row" tabindex="0"><dt>Выручка <span class="stat-tip" role="tooltip">Цена × продано, шт. Все деньги от продаж до вычета комиссии, себестоимости, логистики и рекламы.</span></dt><dd data-bind="revenue">{{ preview.metrics.revenue }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>Комиссия площадки <span class="stat-tip" role="tooltip">Выручка × комиссия / 100. Сколько забирает маркетплейс с каждой продажи.</span></dt><dd data-bind="commission">{{ preview.metrics.commission }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>Себестоимость <span class="stat-tip" role="tooltip">Себестоимость одной штуки × продано, шт. Затраты на закупку или производство проданных товаров.</span></dt><dd data-bind="cost_total">{{ preview.metrics.cost_total }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>Логистика <span class="stat-tip" role="tooltip">Логистика на штуку × продано, шт. Доставка, упаковка и обработка заказов.</span></dt><dd data-bind="logistics_total">{{ preview.metrics.logistics_total }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>Реклама <span class="stat-tip" role="tooltip">Сколько потрачено на продвижение за период. Эта сумма вычитается из прибыли целиком.</span></dt><dd data-bind="ad_spend">{{ preview.metrics.ad_spend }}</dd></div>
+        <div class="stat-row stats-total" tabindex="0"><dt>Прибыль <span class="stat-tip" role="tooltip">Выручка после комиссии − себестоимость − логистика − реклама. Что реально остаётся у вас после всех расходов.</span></dt><dd data-bind="profit" class="{{ 'neg' if preview.metrics.profit_neg else 'pos' }}">{{ preview.metrics.profit }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>Маржа <span class="stat-tip" role="tooltip">Прибыль / выручка × 100%. Доля прибыли в каждом рубле продаж: чем выше, тем устойчивее бизнес.</span></dt><dd data-bind="margin">{{ preview.metrics.margin }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>ДРР <span class="stat-tip" role="tooltip">Доля рекламных расходов: реклама / выручка × 100%. Показывает, какую часть выручки съедает продвижение.</span></dt><dd data-bind="ad_share">{{ preview.metrics.ad_share }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>Прибыль с штуки <span class="stat-tip" role="tooltip">Цена после комиссии − себестоимость − логистика. Реклама здесь не вычитается — она распределяется на все проданные штуки.</span></dt><dd data-bind="unit_profit">{{ preview.metrics.unit_profit }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>Цена после комиссии <span class="stat-tip" role="tooltip">Цена × (1 − комиссия / 100). Сколько остаётся от цены продажи до вычета себестоимости и логистики.</span></dt><dd data-bind="price_after_commission">{{ preview.metrics.price_after_commission }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>Безубыточная цена <span class="stat-tip" role="tooltip">Цена, при которой прибыль равна нулю с учётом комиссии, себестоимости, логистики и текущей рекламы на проданные штуки. Если комиссия 100%, рассчитать нельзя.</span></dt><dd data-bind="break_even_price">{{ preview.metrics.break_even_price }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>Средняя выручка в месяц <span class="stat-tip" role="tooltip">Средняя выручка по всем месяцам из истории продаж. Если истории нет, показатель не рассчитывается.</span></dt><dd data-bind="avg_monthly_revenue">{{ preview.metrics.avg_monthly_revenue }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>Спрос <span class="stat-tip" role="tooltip">Средние продажи в день по истории месяцев (1 месяц = 30 дней). Если истории нет, спрос не рассчитывается.</span></dt><dd data-bind="daily_sales">{{ preview.metrics.daily_sales }}</dd></div>
+        <div class="stat-row" tabindex="0"><dt>Хватит запаса <span class="stat-tip" role="tooltip">Остаток / спрос в день. Примерно на сколько дней хватит текущего запаса при прежнем темпе продаж.</span></dt><dd data-bind="stock_days">{{ preview.metrics.stock_days }}</dd></div>
+      </dl>
+    </section>
+
+    <section class="card">
+      <details class="risk-guide">
+        <summary>
+          <h2>Риски и что улучшить</h2>
+          <span class="risk-guide-hint">что проверяется</span>
+        </summary>
+        <div class="risk-guide-body">
+          <p>Сейчас приложение проверяет такие проблемы по текущим полям товара и истории продаж:</p>
+          <ul>
+            <li><strong>Убыток</strong> — расходы и реклама больше выручки после комиссии. Совет: поднять цену до безубыточной или сократить рекламу.</li>
+            <li><strong>Низкая маржа</strong> — меньше 15%. Совет: поднять цену или снизить себестоимость и логистику.</li>
+            <li><strong>Высокая комиссия</strong> — 25% и больше. Совет: сверить тариф площадки.</li>
+            <li><strong>Дорогая реклама</strong> — ДРР больше 30% или реклама съедает всю маржу. Совет: снизить ставки или отключить слабые кампании.</li>
+            <li><strong>Мало запаса</strong> — хватит меньше чем на 14 дней. Совет: заказать поставку, количество считается автоматически.</li>
+            <li><strong>Риск поставки</strong> — срок поставки не успевает до конца остатка: заказать нужно сегодня, дедлайн уже прошёл или наступит в ближайшие 7 дней. Совет: заказать примерно N шт. срочно.</li>
+            <li><strong>Товар закончился</strong> — остаток 0. Совет: оформить поставку.</li>
+            <li><strong>Излишек на складе</strong> — запаса хватит больше чем на 180 дней. Совет: приостановить закупки.</li>
+            <li><strong>Нет продаж</strong> — 30 дней и больше или 14 дней при потраченной рекламе. Совет: проверить цену, карточку и ставки.</li>
+            <li><strong>Падение выручки</strong> — последний месяц ниже предыдущего на 20% и больше. Совет: проверить цену, карточку и рекламу.</li>
+            <li><strong>Товар снят с продажи</strong> — вернуть в продажу, когда снова готовы торговать; история и расчёты сохраняются.</li>
+            <li><strong>Всё в норме</strong> — ни одна проверка не сработала.</li>
+          </ul>
+          <h3>Как выбирается главная рекомендация</h3>
+          <p>В блоке «Что делать с товаром» показывается первое подходящее действие по приоритету:</p>
+          <ol>
+            <li>товар снят с продажи — вернуть в продажу;</li>
+            <li>остаток 0 — оформить поставку;</li>
+            <li>убыток — поднять цену или сократить рекламу;</li>
+            <li>падение выручки на 20% и больше — проверить цену, карточку и рекламу;</li>
+            <li>риск поставки — заказать примерно N шт. срочно или до даты;</li>
+            <li>запас меньше 14 дней — заказать примерно N шт.;</li>
+            <li>ДРР больше 30% — снизить ставки или отключить слабые кампании;</li>
+            <li>нет продаж — проверить цену по безубыточности, карточку и ставки;</li>
+            <li>маржа меньше 15% — поднять цену или снизить затраты;</li>
+            <li>запас больше 180 дней — приостановить закупки;</li>
+            <li>иначе товар прибыльный, плюс совет по закупке, если запас меньше 30 дней.</li>
+          </ol>
+          <p>Количество к заказу: спрос в день × (срок поставки + 30 дней) − текущий остаток. Если срок поставки не указан, закупка считается на 30 дней вперёд.</p>
+        </div>
+      </details>
+      <ul class="signals signals-stack" id="advice-list" aria-live="polite">
+      {% for a in preview.advice %}
+        <li class="signal signal-{{ a.level }}">{{ a.text }}</li>
+      {% endfor %}
+      </ul>
+    </section>
+
+    {% if mode == 'edit' %}
+    <section class="card" id="history">
+      <h2>Продажи по месяцам</h2>
+      {% if years|length > 1 %}
+      <nav class="year-tabs" aria-label="Год продаж">
+        {% for y in years %}
+        <a class="year-tab{{ ' active' if y == selected_year }}" href="{{ url_for('product_edit', pid=product.id, year=y) }}#history"{% if y == selected_year %} aria-current="true"{% endif %}>{{ y }}</a>
+        {% endfor %}
+      </nav>
+      {% endif %}
+      {% if history %}
+      <div class="mini-wrap">
+      <table class="mini">
+        <thead><tr><th scope="col">Месяц</th><th scope="col" class="num">Продано</th><th scope="col" class="num">Выручка</th><th scope="col" class="num" title="Изменение выручки к предыдущему записанному месяцу">Δ выручки</th>{% if not locked %}<th scope="col"><span class="sr-only">Изменить</span></th>{% endif %}</tr></thead>
+        <tbody>
+        {% for h in history %}
+          <tr>
+            <td>{{ h.month }}</td>
+            <td class="num">{{ h.sold_qty }} шт.</td>
+            <td class="num">{{ h.revenue|money0 }}</td>
+            <td class="num delta-cell {{ 'pos' if h.change_pct and h.change_pct > 0 else 'neg' if h.change_pct and h.change_pct < 0 else '' }}">{{ h.change_pct|signed_pct }}</td>
+            {% if not locked %}
+            <td class="num month-cell">
+              <button type="button" class="month-edit" data-month="{{ h.month }}" data-qty="{{ h.sold_qty }}" title="Редактировать проданное количество" aria-label="Редактировать продажи за {{ h.month }}">✎</button>
+            </td>
+            {% endif %}
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+      </div>
+      {% else %}
+      <p class="meta">Истории пока нет. Добавьте месяц ниже — спрос и запас в днях посчитаются по ней.</p>
+      {% endif %}
+      {% if locked %}
+      <p class="hint history-locked-note">Товар не в продаже — история показана только для просмотра, добавлять месяцы нельзя.</p>
+      {% else %}
+      <form method="post" action="{{ url_for('history_save', pid=product.id) }}" class="history-form" data-price="{{ product.price }}" autocomplete="off">
+        <label class="field">Месяц
+          <input type="month" name="month" required autocomplete="off">
+        </label>
+        <label class="field">Продано, шт.
+          <input name="sold_qty" inputmode="numeric" required placeholder="0" autocomplete="off">
+        </label>
+        <label class="field">Выручка, ₽
+          <input id="history-revenue" value="0,00 ₽" readonly tabindex="-1" aria-describedby="history-revenue-hint">
+          <span class="hint" id="history-revenue-hint">Считается сама: цена {{ product.price|money }} × продано, шт.</span>
+        </label>
+        <p class="hint">Нажмите ✎ у месяца в таблице — месяц и количество подставятся в поля, строка обновится. «Продано, шт.» товара станет равно сумме месяцев.</p>
+        <button class="btn btn-primary" type="submit">Сохранить месяц</button>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}
+{% block scripts %}
+{% if not (mode == 'edit' and product and not product.active) %}
+<script type="application/json" id="initial-hints">{{ preview.hints|tojson }}</script>
+<script src="{{ url_for('static', filename='form.js') }}" defer></script>
+{% endif %}
+{% endblock %}

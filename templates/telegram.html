@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Telegram — Полка{% endblock %}
+{% block content %}
+<a class="back-link" href="{{ url_for('index') }}">← Все товары</a>
+<div class="form-layout">
+  <section class="card">
+    <h1>Telegram</h1>
+    <p class="meta">
+      {% if configured %}<span class="live-badge">подключён</span> Сводка и тестовое сообщение уходят в Telegram через Bot API.
+      {% else %}<span class="live-badge offline">не настроен</span> Вставьте токен бота от @BotFather и chat_id получателя — API можно добавить позже.
+      {% endif %}
+    </p>
+    {% if errors %}
+      <div class="errors" role="alert">
+        <p>Проверьте поля:</p>
+        <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul>
+      </div>
+    {% endif %}
+    <form method="post" action="{{ url_for('telegram_save') }}" class="telegram-form">
+      <label class="field">Токен бота
+        <input type="password" name="bot_token" value="" autocomplete="off" spellcheck="false"
+               placeholder="{{ 'Токен сохранён — оставьте пустым, чтобы не менять' if token_saved else '123456789:AA…' }}">
+        <span class="hint">{% if token_saved %}Токен уже сохранён в telegram.json и не показывается.{% else %}Выдаёт @BotFather: /newbot или /token.{% endif %}</span>
+      </label>
+      <label class="field">chat_id получателя
+        <input name="chat_id" value="{{ chat_id }}" autocomplete="off" spellcheck="false" placeholder="123456789 или @имя_канала" required>
+        <span class="hint">Ваш числовой ID (узнать в @userinfobot) или @имя_канала. Боту нужно написать /start, иначе он не сможет прислать сообщение.</span>
+      </label>
+      <div class="switch-field">
+        <label class="switch-control">
+          <input type="checkbox" name="daily_enabled" value="1"{% if daily_enabled %} checked{% endif %}>
+          <span class="switch-ui" aria-hidden="true"></span>
+          <span class="switch-copy">
+            <strong>Ежедневная сводка</strong>
+            <span class="hint">Присылать общую сводку каждый день в выбранное время по часам этого компьютера. Работает, пока запущено приложение.</span>
+          </span>
+        </label>
+      </div>
+      <label class="field">Время отправки
+        <input type="time" name="daily_time" value="{{ daily_time }}" required>
+        <span class="hint">Например, 09:00. Если включить сводку позже этого времени, она придёт при ближайшей проверке.</span>
+      </label>
+      <div class="form-actions">
+        <button class="btn btn-primary" type="submit" name="action" value="save">Сохранить настройки</button>
+        <button class="btn btn-ghost" type="submit" name="action" value="test">Сохранить и отправить тест</button>
+      </div>
+    </form>
+  </section>
+
+  <aside class="side">
+    <section class="card">
+      <h2>Сводка для отправки</h2>
+      <pre class="telegram-preview">{{ report }}</pre>
+      <form method="post" action="{{ url_for('telegram_send') }}" class="telegram-send">
+        <button class="btn btn-primary" type="submit"{% if not configured %} disabled{% endif %}>Отправить сводку в Telegram</button>
+        {% if not configured %}<p class="hint">Сначала сохраните токен и chat_id.</p>{% endif %}
+      </form>
+      <p class="hint telegram-bot-hint">В чате с ботом доступны кнопки «Общая сводка» и «Выбрать товар», а также команды /summary и /products.</p>
+    </section>
+  </aside>
+</div>
+{% endblock %}

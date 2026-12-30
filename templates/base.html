@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>{% block title %}Полка — прибыль товаров{% endblock %}</title>
+  <link rel="icon" type="image/svg+xml" href="{{ url_for('favicon') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <a class="skip-link" href="#main">Перейти к содержимому</a>
+  <div class="sheet">
+    <header class="masthead">
+      <a class="brand" href="{{ url_for('index') }}">
+        <span class="brand-mark">ПОЛКА</span>
+        <span class="brand-sub">прибыль товаров на маркетплейсах</span>
+      </a>
+      <div class="masthead-actions">
+        <a class="btn btn-ghost" href="{{ url_for('telegram_settings') }}">Telegram</a>
+        <a class="btn btn-primary" href="{{ url_for('product_new') }}">+ Добавить товар</a>
+      </div>
+    </header>
+
+    {% with messages = get_flashed_messages(with_categories=true) %}
+      {% if messages %}
+        <div class="flashes" role="status">
+          {% for category, msg in messages %}
+            <p class="flash flash-{{ category }}">{{ msg }}</p>
+          {% endfor %}
+        </div>
+      {% endif %}
+    {% endwith %}
+
+    <main id="main">
+      {% block content %}{% endblock %}
+    </main>
+
+    <footer class="foot">Данные хранятся в products.csv и revenue_history.csv, фото — в uploads/</footer>
+  </div>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}{{ heading }} — Полка{% endblock %}
+{% block content %}
+<section class="card error-card">
+  <h1>{{ heading }}</h1>
+  <p>{{ message }}</p>
+  {% if hint %}<p class="hint">{{ hint }}</p>{% endif %}
+  <a class="btn btn-primary" href="{{ url_for('index') }}">К списку товаров</a>
+</section>
+{% endblock %}
