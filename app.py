@@ -216,11 +216,18 @@ def _menu_keyboard() -> dict:
     ]}
 
 
-def _product_keyboard() -> dict:
-    return {"inline_keyboard": [
-        [{"text": "⬅️ К списку товаров", "callback_data": "products"}],
-        [{"text": "📊 Общая сводка", "callback_data": "report"}],
-    ]}
+def _product_keyboard(
+    back_action: str = "products", page: int = 1, nav: list[dict] | None = None,
+) -> dict:
+    rows = []
+    if nav:
+        rows.append(nav)
+    if back_action == "problems":
+        rows.append([{"text": "⬅️ К проблемным", "callback_data": f"problems:{page}"}])
+    else:
+        rows.append([{"text": "⬅️ К списку товаров", "callback_data": "products"}])
+    rows.append([{"text": "📊 Общая сводка", "callback_data": "report"}])
+    return {"inline_keyboard": rows}
 
 
 def _action_page(action: str) -> int:
@@ -241,7 +248,8 @@ def _products_keyboard(
     for p in products[start:start + TELEGRAM_PRODUCTS_PER_PAGE]:
         marker = (markers or {}).get(p["id"], "")
         title = f"{marker}{p['name'][:40]} · {p['marketplace']}"[:60]
-        rows.append([{"text": title, "callback_data": f"p:{p['id']}"}])
+        data = f"p:{p['id']}:problems:{page}" if action == "problems" else f"p:{p['id']}"
+        rows.append([{"text": title, "callback_data": data}])
     nav = []
     if page > 1:
         nav.append({"text": "⬅️ Назад", "callback_data": f"{action}:{page - 1}"})
@@ -251,6 +259,48 @@ def _products_keyboard(
         rows.append(nav)
     rows.append([{"text": "🏠 В меню", "callback_data": "menu"}])
     return {"inline_keyboard": rows}, page, pages
+
+
+def _problem_products(data_dir: str) -> tuple[list[dict], dict[int, str]]:
+    risky = [r for r in _dashboard(data_dir)["rows"] if r["risks"]]
+    risky.sort(key=lambda r: (not _has_danger(r["risks"]), -len(r["risks"])))
+    markers = {
+        r["p"]["id"]: ("🔴 " if _has_danger(r["risks"]) else "🟡 ")
+        for r in risky
+    }
+    return [r["p"] for r in risky], markers
+
+
+def _product_action_context(action: str) -> tuple[int | None, str, int]:
+    parts = action.split(":")
+    try:
+        pid = int(parts[1])
+    except (IndexError, ValueError):
+        pid = None
+    if len(parts) > 3 and parts[2] == "problems":
+        return pid, "problems", _action_page(f"x:{parts[3]}")
+    return pid, "", 1
+
+
+def _problem_product_keyboard(products: list[dict], pid: int, page: int) -> dict:
+    index = next((i for i, p in enumerate(products) if p["id"] == pid), None)
+    nav: list[dict] = []
+    if index is not None:
+        if index > 0:
+            prev = products[index - 1]
+            prev_page = (index - 1) // TELEGRAM_PRODUCTS_PER_PAGE + 1
+            nav.append({
+                "text": "⬅️ Предыдущий",
+                "callback_data": f"p:{prev['id']}:problems:{prev_page}",
+            })
+        if index + 1 < len(products):
+            nxt = products[index + 1]
+            next_page = (index + 1) // TELEGRAM_PRODUCTS_PER_PAGE + 1
+            nav.append({
+                "text": "Следующий ➡️",
+                "callback_data": f"p:{nxt['id']}:problems:{next_page}",
+            })
+    return _product_keyboard("problems", page, nav)
 
 
 def _telegram_product_report(product: dict, history: list[dict], today: date | None = None) -> str:
@@ -318,14 +368,16 @@ def _menu_text() -> str:
 def _cached_bot_response(action: str, data_dir: str) -> tuple[str, dict]:
     cache = telegram.load_cache(data_dir)
     if action.startswith("p:"):
-        pid = action[2:].strip()
+        parsed_pid, context, page = _product_action_context(action)
+        pid = str(parsed_pid) if parsed_pid is not None else ""
+        kb = _product_keyboard("problems", page) if context == "problems" else _product_keyboard()
         entry = cache["products"].get(pid)
         if entry:
-            return _cached_entry_text(entry), _product_keyboard()
+            return _cached_entry_text(entry), kb
         return (
             "⚠️ Сервер не отвечает. В кэше пока нет сводки по этому товару — "
             "откройте его, когда сервер снова заработает.",
-            _product_keyboard(),
+            kb,
         )
     if action in {"/start", "/summary", "report"}:
         entry = cache["summary"]
@@ -380,10 +432,7 @@ def _telegram_bot_response(action: str, data_dir: str) -> tuple[str, dict]:
     action = (action or "").strip()
     try:
         if action.startswith("p:"):
-            try:
-                pid = int(action[2:])
-            except ValueError:
-                pid = None
+            pid, context, page = _product_action_context(action)
             product = next((p for p in storage.read_products(data_dir) if p["id"] == pid), None)
             if product is None:
                 return "Товар не найден — возможно, он уже удалён.", _menu_keyboard()
@@ -395,6 +444,9 @@ def _telegram_bot_response(action: str, data_dir: str) -> tuple[str, dict]:
             telegram.cache_product(
                 data_dir, product["id"], product["name"], product["marketplace"], text,
             )
+            if context == "problems":
+                products, _ = _problem_products(data_dir)
+                return text, _problem_product_keyboard(products, product["id"], page)
             return text, _product_keyboard()
         if action in {"/start", "/summary", "report"}:
             return _fresh_summary(data_dir), _menu_keyboard()
@@ -408,18 +460,11 @@ def _telegram_bot_response(action: str, data_dir: str) -> tuple[str, dict]:
             return f"Выберите товар — страница {page} из {pages} (всего {len(products)}):", kb
         if action in {"/problems", "problems"} or action.startswith("problems:"):
             page = _action_page(action)
-            risky = [r for r in _dashboard(data_dir)["rows"] if r["risks"]]
-            risky.sort(key=lambda r: (not _has_danger(r["risks"]), -len(r["risks"])))
-            if not risky:
+            products, markers = _problem_products(data_dir)
+            if not products:
                 return "Проблемных товаров нет — все показатели в норме.", _menu_keyboard()
-            markers = {
-                r["p"]["id"]: ("🔴 " if _has_danger(r["risks"]) else "🟡 ")
-                for r in risky
-            }
-            kb, page, pages = _products_keyboard(
-                [r["p"] for r in risky], "problems", page, markers,
-            )
-            return f"Проблемные товары — страница {page} из {pages} (всего {len(risky)}):", kb
+            kb, page, pages = _products_keyboard(products, "problems", page, markers)
+            return f"Проблемные товары — страница {page} из {pages} (всего {len(products)}):", kb
         if action in {"", "menu", "/menu", "/help"}:
             return _menu_text(), _menu_keyboard()
         return "Не понял команду. Откройте меню кнопкой ниже.", _menu_keyboard()

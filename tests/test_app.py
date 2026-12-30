@@ -1700,7 +1700,7 @@ def test_telegram_bot_navigation_products_and_summary(data_dir):
 
     problems_text, problems_kb = _telegram_bot_response("problems", str(data_dir))
     problem_callbacks = [b["callback_data"] for row in problems_kb["inline_keyboard"] for b in row]
-    assert "p:4" in problem_callbacks and "menu" in problem_callbacks
+    assert "p:4:problems:1" in problem_callbacks and "menu" in problem_callbacks
     assert "Проблемные товары — страница 1 из 1 (всего 1)" in problems_text
     assert any(
         b["text"].startswith("🟡 ") and "Массажный валик" in b["text"]
@@ -1723,17 +1723,43 @@ def test_telegram_bot_problem_products_paginated(data_dir):
     text, kb = _telegram_bot_response("/problems", str(data_dir))
     callbacks = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
     assert "страница 1 из 2 (всего 6)" in text
-    assert {"p:1", "p:5", "problems:2", "menu"} <= set(callbacks)
-    assert "p:6" not in callbacks
+    assert {"p:1:problems:1", "p:5:problems:1", "problems:2", "menu"} <= set(callbacks)
+    assert "p:6:problems:1" not in callbacks
 
     text2, kb2 = _telegram_bot_response("problems:2", str(data_dir))
     callbacks2 = [b["callback_data"] for row in kb2["inline_keyboard"] for b in row]
     assert "страница 2 из 2 (всего 6)" in text2
-    assert {"p:6", "problems:1", "menu"} <= set(callbacks2)
+    assert {"p:6:problems:2", "problems:1", "menu"} <= set(callbacks2)
     assert all(
         b["text"].startswith("🔴 ") and " · " in b["text"]
         for row in kb2["inline_keyboard"] for b in row if b["callback_data"].startswith("p:")
     )
+
+    card_text, card_kb = _telegram_bot_response("p:2:problems:1", str(data_dir))
+    assert card_text.startswith("Полка — товар:")
+    assert card_kb["inline_keyboard"][0] == [
+        {"text": "⬅️ Предыдущий", "callback_data": "p:1:problems:1"},
+        {"text": "Следующий ➡️", "callback_data": "p:3:problems:1"},
+    ]
+    card_callbacks = [b["callback_data"] for row in card_kb["inline_keyboard"] for b in row]
+    assert {"problems:1", "report"} <= set(card_callbacks)
+    assert "products" not in card_callbacks
+
+    _, first_kb = _telegram_bot_response("p:1:problems:1", str(data_dir))
+    assert [b["callback_data"] for b in first_kb["inline_keyboard"][0]] == [
+        "p:2:problems:1",
+    ]
+    _, last_page1_kb = _telegram_bot_response("p:5:problems:1", str(data_dir))
+    assert [b["callback_data"] for b in last_page1_kb["inline_keyboard"][0]] == [
+        "p:4:problems:1",
+        "p:6:problems:2",
+    ]
+    _, last_kb = _telegram_bot_response("p:6:problems:2", str(data_dir))
+    assert [b["callback_data"] for b in last_kb["inline_keyboard"][0]] == [
+        "p:5:problems:1",
+    ]
+    last_rows = last_kb["inline_keyboard"]
+    assert {"text": "⬅️ К проблемным", "callback_data": "problems:2"} in last_rows[1]
 
 
 def test_telegram_process_update_filters_chat_and_edits_current_message(data_dir, monkeypatch):
