@@ -1154,6 +1154,30 @@ def test_active_switch_saves_immediately_and_stays_in_card(client, data_dir):
     js = client.get("/static/form.js").get_data(as_text=True)
     assert "data-active-url" not in js and "dataset.activeUrl" in js and "location.reload" in js
     assert "month-edit" in js and "dataset.month" in js and "dataset.qty" in js
+    assert "active-error" in js and "body.error" in js
+
+
+def test_active_switch_reports_locked_csv(client, data_dir, monkeypatch):
+    page = client.get("/products/1/edit").get_data(as_text=True)
+    assert 'id="active-error"' in page
+
+    def locked(src, dst):
+        raise PermissionError(5, "Отказано в доступе", str(dst))
+
+    monkeypatch.setattr(storage.os, "replace", locked)
+    resp = client.post("/products/1/active", data={"active": "0"},
+                       headers={"X-Requested-With": "fetch"})
+    assert resp.status_code == 409
+    error = resp.get_json()["error"]
+    assert "products.csv" in error and "Excel" in error
+    assert storage.read_products(data_dir)[0]["active"] is True
+
+    resp = client.post("/products/1/active", data={"active": "0"})
+    assert resp.status_code == 500
+    body = resp.get_data(as_text=True)
+    assert "Не удалось сохранить CSV" in body and "products.csv" in body
+    assert "Excel" in body
+    assert not list(data_dir.glob("*.tmp"))
 
 
 def test_risk_guide_summary_is_clickable_details_on_all_cards(client, data_dir):

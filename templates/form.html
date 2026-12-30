@@ -48,6 +48,7 @@
           </span>
         </label>
       </div>
+      <p class="errors" id="active-error" role="alert" hidden></p>
       <label class="field field-wide">Название
         <input name="name" value="{{ form.get('name', '') }}" required maxlength="200" placeholder="Термокружка 450 мл" aria-describedby="tip-name" autocomplete="off">
         <span class="field-tip" id="tip-name" data-tip-for="name" role="tooltip"></span>

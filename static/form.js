@@ -177,18 +177,32 @@
   // Переключатель «В продаже» в карточке сохраняется сразу и не уводит с карточки.
   var activeInput = form.querySelector('input[name="active"]');
   var activeUrl = form.dataset.activeUrl;
+  var activeError = document.getElementById("active-error");
   if (activeInput && activeUrl) {
     activeInput.addEventListener("change", function () {
       var desired = activeInput.checked;
       activeInput.disabled = true;
+      if (activeError) {
+        activeError.hidden = true;
+        activeError.textContent = "";
+      }
       var payload = new FormData();
       payload.append("active", desired ? "1" : "0");
       fetch(activeUrl, { method: "POST", body: payload, headers: { "X-Requested-With": "fetch" } })
-        .then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); })
+        .then(function (r) {
+          if (r.ok) return null;
+          return r.json().catch(function () { return {}; }).then(function (body) {
+            throw new Error(body.error || "Не удалось сохранить статус товара (HTTP " + r.status + ").");
+          });
+        })
         .then(function () { window.location.reload(); })
-        .catch(function () {
+        .catch(function (err) {
           activeInput.checked = !desired;
           activeInput.disabled = false;
+          if (activeError) {
+            activeError.textContent = err && err.message ? err.message : "Не удалось сохранить статус товара.";
+            activeError.hidden = false;
+          }
         });
     });
   }

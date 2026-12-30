@@ -612,11 +612,17 @@ def create_app(data_dir=None) -> Flask:
 
     @app.errorhandler(StorageError)
     def storage_error(exc):
+        if isinstance(exc, storage.StorageWriteError):
+            heading = "Не удалось сохранить CSV"
+            hint = "Закройте файл в другой программе (например, Excel) и повторите действие — данные в CSV не изменились."
+        else:
+            heading = "Не удалось прочитать CSV"
+            hint = "Проверьте файл: разделитель «;», кодировка UTF-8, числа с запятой или точкой. После исправления обновите страницу."
         return render_template(
             "error.html",
-            heading="Не удалось прочитать CSV",
+            heading=heading,
             message=str(exc),
-            hint="Проверьте файл: разделитель «;», кодировка UTF-8, числа с запятой или точкой. После исправления обновите страницу.",
+            hint=hint,
         ), 500
 
     @app.errorhandler(404)
@@ -856,7 +862,12 @@ def create_app(data_dir=None) -> Flask:
         if product is None:
             abort(404)
         active = request.form.get("active") in {"1", "true", "on", "yes"}
-        storage.update_product(data_dir(), pid, {"active": active})
+        try:
+            storage.update_product(data_dir(), pid, {"active": active})
+        except StorageError as exc:
+            if request.headers.get("X-Requested-With") == "fetch":
+                return jsonify({"error": str(exc)}), 409
+            raise
         flash(
             "Товар снова в продаже — редактирование разблокировано." if active
             else "Товар снят с продажи — редактор заблокирован, статистика остаётся доступной.",

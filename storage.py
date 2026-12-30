@@ -31,6 +31,10 @@ class StorageError(ValueError):
     """Файл CSV повреждён или имеет неожиданный формат."""
 
 
+class StorageWriteError(StorageError):
+    """CSV не удалось записать (например, файл занят другой программой)."""
+
+
 def _parse_decimal(raw) -> Decimal:
     s = str(raw).strip().replace("\u00a0", "").replace(" ", "").replace(",", ".")
     if not s:
@@ -133,6 +137,15 @@ def _write_csv(path: Path, columns: list[str], rows) -> None:
             writer.writerow(columns)
             writer.writerows(rows)
         os.replace(tmp, path)
+    except PermissionError as exc:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise StorageWriteError(
+            f"Не удалось сохранить {path.name}: файл открыт в другой программе "
+            "(например, Excel). Закройте его и повторите."
+        ) from exc
     except BaseException:
         try:
             os.unlink(tmp)
