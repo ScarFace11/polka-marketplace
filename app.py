@@ -166,73 +166,52 @@ def _telegram_status(product: dict) -> str:
     return ", ".join(parts)
 
 
-TELEGRAM_RISKY_LIMIT = 8
-
-
-def _clip_telegram_line(text: str, limit: int = 100) -> str:
-    text = " ".join(str(text).split())
-    if len(text) <= limit:
-        return text
-    cut = text[:limit - 1].rsplit(" ", 1)[0].rstrip(" .,;:—-") or text[:limit - 1]
-    return cut + "…"
+def _has_danger(risks: list[dict]) -> bool:
+    return any(a.get("level") == "danger" for a in risks)
 
 
 def _telegram_report(data: dict) -> str:
+    danger = warn = normal = 0
+    for r in data["rows"]:
+        if not r["risks"]:
+            normal += 1
+        elif _has_danger(r["risks"]):
+            danger += 1
+        else:
+            warn += 1
     lines = [
         "Полка — сводка по товарам",
-        f"Товаров: {data['count']} · с рисками: {data['risky']}",
+        f"Товаров: {data['count']} · с рисками: {danger + warn}",
         f"Выручка: {_fmt_money(data['totals']['revenue'], 0)}",
         f"Прибыль: {_fmt_money(data['totals']['profit'], 0)}",
         f"Реклама: {_fmt_money(data['totals']['ad_spend'], 0)}",
         "",
+        f"🔴 Риски: {danger}",
+        f"🟡 Рекомендации: {warn}",
+        f"🟢 Нормальные: {normal}",
     ]
     status_rows = [r for r in data["rows"] if _telegram_status(r["p"])]
     if status_rows:
-        lines.append("Статусы товаров:")
+        lines += ["", "Статусы товаров:"]
         for r in status_rows:
             p = r["p"]
             lines.append(f"• {p['name']} ({p['marketplace']}) — {_telegram_status(p)}")
-        lines.append("")
-    risky_rows = [r for r in data["rows"] if r["risks"]]
-    if risky_rows:
-        def has_danger(r):
-            return any(a.get("level") == "danger" for a in r["risks"])
-
-        # Сначала срочные и самые проблемные; подробности — в карточках товаров в боте.
-        ordered = sorted(risky_rows, key=lambda r: (not has_danger(r), -len(r["risks"])))
-        lines.append("Товары с рисками (сначала срочные):")
-        for r in ordered[:TELEGRAM_RISKY_LIMIT]:
-            p = r["p"]
-            top = next((a for a in r["risks"] if a.get("level") == "danger"), r["risks"][0])
-            marker = "🔴" if top.get("level") == "danger" else "🟡"
-            status = _telegram_status(p)
-            status_part = f", {status}" if status else ""
-            extra = f" (ещё {len(r['risks']) - 1})" if len(r["risks"]) > 1 else ""
-            lines.append(
-                f"{marker} {p['name']} ({p['marketplace']}){status_part}, "
-                f"прибыль {_fmt_money(r['m']['profit'], 0)} — "
-                f"{_clip_telegram_line(top['text'])}{extra}"
-            )
-        hidden = len(ordered) - TELEGRAM_RISKY_LIMIT
-        if hidden > 0:
-            lines.append(f"…и ещё {hidden} — откройте «Выбрать товар» в боте.")
-        lines.append("")
-        lines.append("Полная карточка каждого товара — «Выбрать товар» в боте.")
-    else:
-        lines.append("Товаров с рисками нет.")
-    text = "\n".join(lines)
-    return _truncate_telegram(text)
+    return _truncate_telegram("\n".join(lines))
 
 
 def _truncate_telegram(text: str) -> str:
     return text if len(text) <= 4000 else text[:4000].rstrip() + "\n… Сводка обрезана."
 
 
+TELEGRAM_PRODUCTS_PER_PAGE = 5
+
+
 def _menu_keyboard() -> dict:
     return {"inline_keyboard": [
+        [{"text": "📊 Общая сводка", "callback_data": "report"}],
         [
-            {"text": "📊 Общая сводка", "callback_data": "report"},
             {"text": "📦 Выбрать товар", "callback_data": "products"},
+            {"text": "⚠️ Проблемные", "callback_data": "problems"},
         ],
     ]}
 
@@ -244,13 +223,34 @@ def _product_keyboard() -> dict:
     ]}
 
 
-def _products_keyboard(products: list[dict]) -> dict:
-    rows = [
-        [{"text": f"{p['name'][:40]} · {p['marketplace']}"[:60], "callback_data": f"p:{p['id']}"}]
-        for p in products[:30]
-    ]
-    rows.append([{"text": "⬅️ Назад", "callback_data": "menu"}])
-    return {"inline_keyboard": rows}
+def _action_page(action: str) -> int:
+    try:
+        return max(int(action.split(":", 1)[1]), 1)
+    except (IndexError, ValueError):
+        return 1
+
+
+def _products_keyboard(
+    products: list[dict], action: str = "products", page: int = 1,
+    markers: dict[int, str] | None = None,
+) -> tuple[dict, int, int]:
+    pages = max(1, (len(products) + TELEGRAM_PRODUCTS_PER_PAGE - 1) // TELEGRAM_PRODUCTS_PER_PAGE)
+    page = min(max(page, 1), pages)
+    start = (page - 1) * TELEGRAM_PRODUCTS_PER_PAGE
+    rows = []
+    for p in products[start:start + TELEGRAM_PRODUCTS_PER_PAGE]:
+        marker = (markers or {}).get(p["id"], "")
+        title = f"{marker}{p['name'][:40]} · {p['marketplace']}"[:60]
+        rows.append([{"text": title, "callback_data": f"p:{p['id']}"}])
+    nav = []
+    if page > 1:
+        nav.append({"text": "⬅️ Назад", "callback_data": f"{action}:{page - 1}"})
+    if page < pages:
+        nav.append({"text": "Вперёд ➡️", "callback_data": f"{action}:{page + 1}"})
+    if nav:
+        rows.append(nav)
+    rows.append([{"text": "🏠 В меню", "callback_data": "menu"}])
+    return {"inline_keyboard": rows}, page, pages
 
 
 def _telegram_product_report(product: dict, history: list[dict], today: date | None = None) -> str:
@@ -307,6 +307,14 @@ def _cached_entry_text(entry: dict) -> str:
     )
 
 
+def _menu_text() -> str:
+    return (
+        "Полка — сводка по товарам.\n\n"
+        "Кнопками ниже можно открыть общую сводку, список товаров или проблемные товары. "
+        "Команды: /summary — общая сводка, /products — список товаров, /problems — проблемные товары."
+    )
+
+
 def _cached_bot_response(action: str, data_dir: str) -> tuple[str, dict]:
     cache = telegram.load_cache(data_dir)
     if action.startswith("p:"):
@@ -327,37 +335,44 @@ def _cached_bot_response(action: str, data_dir: str) -> tuple[str, dict]:
             "⚠️ Сервер не отвечает, а сохранённой сводки в кэше ещё нет. Попробуйте позже.",
             _menu_keyboard(),
         )
-    if action in {"/products", "products"}:
+    if action in {"/products", "products"} or action.startswith("products:"):
+        page = _action_page(action)
         catalog = cache["catalog"]
         if catalog and catalog["items"]:
+            kb, page, pages = _products_keyboard(catalog["items"], "products", page)
             return (
                 f"⚠️ Сервер не отвечает. Список товаров из кэша, актуален на "
                 f"{telegram.format_cache_time(catalog.get('saved_at') or '')}.\n"
-                "Выберите товар — покажу сохранённую сводку:",
-                _products_keyboard(catalog["items"]),
+                f"Страница {page} из {pages} — выберите товар, покажу сохранённую сводку:",
+                kb,
             )
         if cache["products"]:
-            items = [
-                {"id": int(pid), "name": e["name"], "marketplace": e["marketplace"]}
-                for pid, e in cache["products"].items() if pid.isdigit()
-            ]
+            items = sorted(
+                (
+                    {"id": int(pid), "name": e["name"], "marketplace": e["marketplace"]}
+                    for pid, e in cache["products"].items() if pid.isdigit()
+                ),
+                key=lambda p: p["id"],
+            )
             latest = max((e.get("saved_at") or "" for e in cache["products"].values()), default="")
+            kb, page, pages = _products_keyboard(items, "products", page)
             return (
                 f"⚠️ Сервер не отвечает. Список товаров из кэша, актуален на "
-                f"{telegram.format_cache_time(latest)}.\nВыберите товар:",
-                _products_keyboard(items),
+                f"{telegram.format_cache_time(latest)}.\nСтраница {page} из {pages} — выберите товар:",
+                kb,
             )
         return (
             "⚠️ Сервер не отвечает, а сохранённого списка товаров в кэше ещё нет. Попробуйте позже.",
             _menu_keyboard(),
         )
-    if action in {"", "menu", "/menu", "/help"}:
+    if action in {"/problems", "problems"} or action.startswith("problems:"):
         return (
-            "Полка — сводка по товарам.\n\n"
-            "Кнопками ниже можно открыть общую сводку или выбрать товар. "
-            "Команды: /summary — общая сводка, /products — список товаров.",
+            "⚠️ Сервер не отвечает. Список проблемных товаров недоступен, "
+            "попробуйте, когда сервер снова заработает.",
             _menu_keyboard(),
         )
+    if action in {"", "menu", "/menu", "/help"}:
+        return _menu_text(), _menu_keyboard()
     return "Не понял команду. Откройте меню кнопкой ниже.", _menu_keyboard()
 
 
@@ -383,19 +398,30 @@ def _telegram_bot_response(action: str, data_dir: str) -> tuple[str, dict]:
             return text, _product_keyboard()
         if action in {"/start", "/summary", "report"}:
             return _fresh_summary(data_dir), _menu_keyboard()
-        if action in {"/products", "products"}:
+        if action in {"/products", "products"} or action.startswith("products:"):
+            page = _action_page(action)
             products = storage.read_products(data_dir)
             if not products:
                 return "Товаров пока нет — добавьте первый на сайте.", _menu_keyboard()
             telegram.cache_catalog(data_dir, products)
-            return "Выберите товар — пришлю сводку по нему:", _products_keyboard(products)
-        if action in {"", "menu", "/menu", "/help"}:
-            return (
-                "Полка — сводка по товарам.\n\n"
-                "Кнопками ниже можно открыть общую сводку или выбрать товар. "
-                "Команды: /summary — общая сводка, /products — список товаров.",
-                _menu_keyboard(),
+            kb, page, pages = _products_keyboard(products, "products", page)
+            return f"Выберите товар — страница {page} из {pages} (всего {len(products)}):", kb
+        if action in {"/problems", "problems"} or action.startswith("problems:"):
+            page = _action_page(action)
+            risky = [r for r in _dashboard(data_dir)["rows"] if r["risks"]]
+            risky.sort(key=lambda r: (not _has_danger(r["risks"]), -len(r["risks"])))
+            if not risky:
+                return "Проблемных товаров нет — все показатели в норме.", _menu_keyboard()
+            markers = {
+                r["p"]["id"]: ("🔴 " if _has_danger(r["risks"]) else "🟡 ")
+                for r in risky
+            }
+            kb, page, pages = _products_keyboard(
+                [r["p"] for r in risky], "problems", page, markers,
             )
+            return f"Проблемные товары — страница {page} из {pages} (всего {len(risky)}):", kb
+        if action in {"", "menu", "/menu", "/help"}:
+            return _menu_text(), _menu_keyboard()
         return "Не понял команду. Откройте меню кнопкой ниже.", _menu_keyboard()
     except Exception:
         # Данные не прочитались — отвечаем последним сохранённым снимком с датой.

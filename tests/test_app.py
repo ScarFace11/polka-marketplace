@@ -1498,7 +1498,8 @@ def test_telegram_send_summary_and_test(client, data_dir, monkeypatch):
     assert report.startswith("Полка — сводка по товарам")
     assert "Товаров: 10 · с рисками:" in report
     assert "Выручка:" in report and "Прибыль:" in report and "Реклама:" in report
-    assert "Товары с рисками (сначала срочные):" in report
+    assert "🔴 Риски:" in report and "🟡 Рекомендации:" in report and "🟢 Нормальные:" in report
+    assert "Товары с рисками" not in report
 
     def fail_send(token, chat_id, text, reply_markup=None):
         raise telegram.TelegramError("Токен бота неверный или отозван")
@@ -1509,55 +1510,51 @@ def test_telegram_send_summary_and_test(client, data_dir, monkeypatch):
     assert "flash-error" in resp.get_data(as_text=True)
 
 
-def test_telegram_report_compact_and_without_risks():
+def test_telegram_report_counts_instead_of_details():
     zero = Decimal("0")
     data = {
-        "count": 20, "risky": 20, "totals": {"revenue": zero, "profit": zero, "ad_spend": zero},
+        "count": 4, "risky": 3, "totals": {"revenue": zero, "profit": zero, "ad_spend": zero},
         "rows": [
             {
-                "p": {"name": f"Товар {i}", "marketplace": "Ozon"},
+                "p": {"name": "Опасный", "marketplace": "Ozon"},
                 "m": {"profit": zero},
-                "risks": [{"level": "danger" if i == 19 else "warn", "text": "Очень длинное предупреждение " * 12}],
-            }
-            for i in range(20)
+                "risks": [
+                    {"level": "warn", "text": "Обычное предупреждение."},
+                    {"level": "danger", "text": "Очень длинное опасное описание " * 12},
+                ],
+            },
+            {
+                "p": {"name": "С рекомендацией", "marketplace": "WB"},
+                "m": {"profit": zero},
+                "risks": [{"level": "warn", "text": "Совет по товару."}],
+            },
+            {
+                "p": {"name": "Нормальный 1", "marketplace": "WB"},
+                "m": {"profit": zero}, "risks": [],
+            },
+            {
+                "p": {"name": "Нормальный 2", "marketplace": "Ozon"},
+                "m": {"profit": zero}, "risks": [],
+            },
         ],
     }
     report = _telegram_report(data)
-    lines = report.splitlines()
-    risk_lines = [line for line in lines if line.startswith(("🔴", "🟡"))]
-    assert len(risk_lines) == 8
-    assert risk_lines[0].startswith("🔴 Товар 19 (Ozon)")
-    assert risk_lines[1].startswith("🟡 Товар 0 (Ozon)")
-    assert all(line.endswith("…") for line in risk_lines)
-    assert all(len(line) < 200 for line in risk_lines)
-    assert "Очень длинное предупреждение " * 12 not in report
-    assert "…и ещё 12 — откройте «Выбрать товар» в боте." in report
-    assert len(report) < 1500
+    assert "🔴 Риски: 1" in report
+    assert "🟡 Рекомендации: 1" in report
+    assert "🟢 Нормальные: 2" in report
+    assert "Очень длинное опасное описание" not in report
+    assert "Совет по товару." not in report
+    assert len(report) < 600
     assert _truncate_telegram("я" * 5000).endswith("… Сводка обрезана.")
 
     empty = {
         "count": 0, "risky": 0, "totals": {"revenue": zero, "profit": zero, "ad_spend": zero},
         "rows": [],
     }
-    assert "Товаров с рисками нет." in _telegram_report(empty)
-
-
-def test_telegram_report_compact_picks_danger_and_counts_extra():
-    zero = Decimal("0")
-    data = {
-        "count": 1, "risky": 1, "totals": {"revenue": zero, "profit": zero, "ad_spend": zero},
-        "rows": [{
-            "p": {"name": "Проблемный", "marketplace": "WB", "stock_qty": 5},
-            "m": {"profit": Decimal("-100")},
-            "risks": [
-                {"level": "warn", "text": "Первое предупреждение."},
-                {"level": "danger", "text": "Главная проблема."},
-                {"level": "warn", "text": "Третье."},
-            ],
-        }],
-    }
-    report = _telegram_report(data)
-    assert "🔴 Проблемный (WB), прибыль −100 ₽ — Главная проблема. (ещё 2)" in report
+    empty_report = _telegram_report(empty)
+    assert "🔴 Риски: 0" in empty_report
+    assert "🟡 Рекомендации: 0" in empty_report
+    assert "🟢 Нормальные: 0" in empty_report
 
 
 def test_telegram_send_message_request_and_errors(monkeypatch):
@@ -1653,19 +1650,38 @@ def test_telegram_bot_navigation_products_and_summary(data_dir):
     assert start_text.startswith("Полка — сводка по товарам")
     assert "Выручка:" in start_text and "Прибыль:" in start_text and "Реклама:" in start_text
     buttons = [b for row in menu_kb["inline_keyboard"] for b in row]
-    assert {b["callback_data"] for b in buttons} == {"report", "products"}
+    assert {b["callback_data"] for b in buttons} == {"report", "products", "problems"}
 
     help_text, _ = _telegram_bot_response("/help", str(data_dir))
-    assert "/summary" in help_text and "/products" in help_text
+    assert "/summary" in help_text and "/products" in help_text and "/problems" in help_text
 
     report_text, report_kb = _telegram_bot_response("report", str(data_dir))
     assert report_text.startswith("Полка — сводка по товарам")
     assert report_kb == menu_kb
 
     list_text, list_kb = _telegram_bot_response("products", str(data_dir))
-    callbacks = [b["callback_data"] for row in list_kb["inline_keyboard"] for b in row]
-    assert "p:1" in callbacks and "menu" in callbacks
+    page_callbacks = [b["callback_data"] for row in list_kb["inline_keyboard"] for b in row]
+    assert {"p:1", "p:5", "products:2", "menu"} <= set(page_callbacks)
+    assert "p:6" not in page_callbacks
+    assert "страница 1 из 2 (всего 10)" in list_text
     assert any("Термокружка" in b["text"] for row in list_kb["inline_keyboard"] for b in row)
+
+    list2_text, list2_kb = _telegram_bot_response("products:2", str(data_dir))
+    page2_callbacks = [b["callback_data"] for row in list2_kb["inline_keyboard"] for b in row]
+    assert {"p:6", "p:10", "products:1", "menu"} <= set(page2_callbacks)
+    assert "p:1" not in page2_callbacks
+    assert "страница 2 из 2 (всего 10)" in list2_text
+    clamped_text, _ = _telegram_bot_response("products:99", str(data_dir))
+    assert "страница 2 из 2 (всего 10)" in clamped_text
+
+    problems_text, problems_kb = _telegram_bot_response("problems", str(data_dir))
+    problem_callbacks = [b["callback_data"] for row in problems_kb["inline_keyboard"] for b in row]
+    assert "p:4" in problem_callbacks and "menu" in problem_callbacks
+    assert "Проблемные товары — страница 1 из 1 (всего 1)" in problems_text
+    assert any(
+        b["text"].startswith("🟡 ") and "Массажный валик" in b["text"]
+        for row in problems_kb["inline_keyboard"] for b in row
+    )
 
     text, kb = _telegram_bot_response("p:1", str(data_dir))
     assert text.startswith("Полка — товар:")
@@ -1674,6 +1690,26 @@ def test_telegram_bot_navigation_products_and_summary(data_dir):
 
     missing, _ = _telegram_bot_response("p:999", str(data_dir))
     assert "не найден" in missing
+
+
+def test_telegram_bot_problem_products_paginated(data_dir):
+    for pid in range(1, 7):
+        storage.update_product(data_dir, pid, {"stock_qty": 0})
+
+    text, kb = _telegram_bot_response("/problems", str(data_dir))
+    callbacks = [b["callback_data"] for row in kb["inline_keyboard"] for b in row]
+    assert "страница 1 из 2 (всего 6)" in text
+    assert {"p:1", "p:5", "problems:2", "menu"} <= set(callbacks)
+    assert "p:6" not in callbacks
+
+    text2, kb2 = _telegram_bot_response("problems:2", str(data_dir))
+    callbacks2 = [b["callback_data"] for row in kb2["inline_keyboard"] for b in row]
+    assert "страница 2 из 2 (всего 6)" in text2
+    assert {"p:6", "problems:1", "menu"} <= set(callbacks2)
+    assert all(
+        b["text"].startswith("🔴 ") and " · " in b["text"]
+        for row in kb2["inline_keyboard"] for b in row if b["callback_data"].startswith("p:")
+    )
 
 
 def test_telegram_process_update_filters_chat_and_edits_current_message(data_dir, monkeypatch):
@@ -1801,7 +1837,10 @@ def test_telegram_reports_inactive_and_out_of_stock():
     assert "• Снятый товар (Ozon) — не в продаже" in report
     assert "• Закончился (WB) — нет в наличии" in report
     assert "• Всё сразу (Яндекс Маркет) — не в продаже, нет в наличии" in report
-    assert "🔴 Закончился (WB), нет в наличии, прибыль 0 ₽ — Товар закончился" in report
+    assert "🔴 Риски: 1" in report
+    assert "🟡 Рекомендации: 0" in report
+    assert "🟢 Нормальные: 2" in report
+    assert "Товар закончился — оформите поставку." not in report
 
     offline = make_product(name="Снят и пуст", active=False, stock_qty=0)
     text = _telegram_product_report(offline, [], date(2026, 12, 30))
@@ -1843,7 +1882,15 @@ def test_telegram_cache_fallback_when_data_unavailable(client, data_dir, monkeyp
 
     text, kb = _telegram_bot_response("products", str(data_dir))
     assert "Сервер не отвечает" in text and "Список товаров из кэша, актуален на" in text
+    assert "Страница 1 из 2" in text
     assert any(b["callback_data"] == "p:1" for row in kb["inline_keyboard"] for b in row)
+    text, kb = _telegram_bot_response("products:2", str(data_dir))
+    assert "Страница 2 из 2" in text
+    assert any(b["callback_data"] == "p:6" for row in kb["inline_keyboard"] for b in row)
+
+    text, kb = _telegram_bot_response("problems", str(data_dir))
+    assert "Сервер не отвечает" in text and "проблемных товаров недоступен" in text
+    assert kb["inline_keyboard"][0][0]["callback_data"] == "report"
 
     text, _ = _telegram_bot_response("p:999", str(data_dir))
     assert "Сервер не отвечает" in text and "нет сводки по этому товару" in text
