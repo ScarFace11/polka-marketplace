@@ -166,6 +166,17 @@ def _telegram_status(product: dict) -> str:
     return ", ".join(parts)
 
 
+TELEGRAM_RISKY_LIMIT = 8
+
+
+def _clip_telegram_line(text: str, limit: int = 100) -> str:
+    text = " ".join(str(text).split())
+    if len(text) <= limit:
+        return text
+    cut = text[:limit - 1].rsplit(" ", 1)[0].rstrip(" .,;:—-") or text[:limit - 1]
+    return cut + "…"
+
+
 def _telegram_report(data: dict) -> str:
     lines = [
         "Полка — сводка по товарам",
@@ -184,14 +195,29 @@ def _telegram_report(data: dict) -> str:
         lines.append("")
     risky_rows = [r for r in data["rows"] if r["risks"]]
     if risky_rows:
-        lines.append("Товары с рисками:")
-        for r in risky_rows:
+        def has_danger(r):
+            return any(a.get("level") == "danger" for a in r["risks"])
+
+        # Сначала срочные и самые проблемные; подробности — в карточках товаров в боте.
+        ordered = sorted(risky_rows, key=lambda r: (not has_danger(r), -len(r["risks"])))
+        lines.append("Товары с рисками (сначала срочные):")
+        for r in ordered[:TELEGRAM_RISKY_LIMIT]:
             p = r["p"]
+            top = next((a for a in r["risks"] if a.get("level") == "danger"), r["risks"][0])
+            marker = "🔴" if top.get("level") == "danger" else "🟡"
             status = _telegram_status(p)
-            status_part = f"{status}, " if status else ""
-            lines.append(f"\n{p['name']} ({p['marketplace']}), {status_part}прибыль {_fmt_money(r['m']['profit'], 0)}:")
-            for a in r["risks"]:
-                lines.append(f"  • {a['text']}")
+            status_part = f", {status}" if status else ""
+            extra = f" (ещё {len(r['risks']) - 1})" if len(r["risks"]) > 1 else ""
+            lines.append(
+                f"{marker} {p['name']} ({p['marketplace']}){status_part}, "
+                f"прибыль {_fmt_money(r['m']['profit'], 0)} — "
+                f"{_clip_telegram_line(top['text'])}{extra}"
+            )
+        hidden = len(ordered) - TELEGRAM_RISKY_LIMIT
+        if hidden > 0:
+            lines.append(f"…и ещё {hidden} — откройте «Выбрать товар» в боте.")
+        lines.append("")
+        lines.append("Полная карточка каждого товара — «Выбрать товар» в боте.")
     else:
         lines.append("Товаров с рисками нет.")
     text = "\n".join(lines)

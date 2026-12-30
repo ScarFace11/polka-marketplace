@@ -13,7 +13,7 @@ import storage
 import telegram
 from app import (
     _format_number, _process_bot_update, _telegram_bot_response, _telegram_product_report,
-    _telegram_report, create_app,
+    _telegram_report, _truncate_telegram, create_app,
 )
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -1498,7 +1498,7 @@ def test_telegram_send_summary_and_test(client, data_dir, monkeypatch):
     assert report.startswith("Полка — сводка по товарам")
     assert "Товаров: 10 · с рисками:" in report
     assert "Выручка:" in report and "Прибыль:" in report and "Реклама:" in report
-    assert "Товары с рисками:" in report
+    assert "Товары с рисками (сначала срочные):" in report
 
     def fail_send(token, chat_id, text, reply_markup=None):
         raise telegram.TelegramError("Токен бота неверный или отозван")
@@ -1509,28 +1509,55 @@ def test_telegram_send_summary_and_test(client, data_dir, monkeypatch):
     assert "flash-error" in resp.get_data(as_text=True)
 
 
-def test_telegram_report_truncated_and_without_risks():
+def test_telegram_report_compact_and_without_risks():
     zero = Decimal("0")
     data = {
-        "count": 30, "risky": 30, "totals": {"revenue": zero, "profit": zero, "ad_spend": zero},
+        "count": 20, "risky": 20, "totals": {"revenue": zero, "profit": zero, "ad_spend": zero},
         "rows": [
             {
                 "p": {"name": f"Товар {i}", "marketplace": "Ozon"},
                 "m": {"profit": zero},
-                "risks": [{"level": "warn", "text": "Очень длинное предупреждение " * 12}],
+                "risks": [{"level": "danger" if i == 19 else "warn", "text": "Очень длинное предупреждение " * 12}],
             }
             for i in range(20)
         ],
     }
     report = _telegram_report(data)
-    assert len(report) <= 4020
-    assert report.endswith("… Сводка обрезана.")
+    lines = report.splitlines()
+    risk_lines = [line for line in lines if line.startswith(("🔴", "🟡"))]
+    assert len(risk_lines) == 8
+    assert risk_lines[0].startswith("🔴 Товар 19 (Ozon)")
+    assert risk_lines[1].startswith("🟡 Товар 0 (Ozon)")
+    assert all(line.endswith("…") for line in risk_lines)
+    assert all(len(line) < 200 for line in risk_lines)
+    assert "Очень длинное предупреждение " * 12 not in report
+    assert "…и ещё 12 — откройте «Выбрать товар» в боте." in report
+    assert len(report) < 1500
+    assert _truncate_telegram("я" * 5000).endswith("… Сводка обрезана.")
 
     empty = {
         "count": 0, "risky": 0, "totals": {"revenue": zero, "profit": zero, "ad_spend": zero},
         "rows": [],
     }
     assert "Товаров с рисками нет." in _telegram_report(empty)
+
+
+def test_telegram_report_compact_picks_danger_and_counts_extra():
+    zero = Decimal("0")
+    data = {
+        "count": 1, "risky": 1, "totals": {"revenue": zero, "profit": zero, "ad_spend": zero},
+        "rows": [{
+            "p": {"name": "Проблемный", "marketplace": "WB", "stock_qty": 5},
+            "m": {"profit": Decimal("-100")},
+            "risks": [
+                {"level": "warn", "text": "Первое предупреждение."},
+                {"level": "danger", "text": "Главная проблема."},
+                {"level": "warn", "text": "Третье."},
+            ],
+        }],
+    }
+    report = _telegram_report(data)
+    assert "🔴 Проблемный (WB), прибыль −100 ₽ — Главная проблема. (ещё 2)" in report
 
 
 def test_telegram_send_message_request_and_errors(monkeypatch):
@@ -1774,7 +1801,7 @@ def test_telegram_reports_inactive_and_out_of_stock():
     assert "• Снятый товар (Ozon) — не в продаже" in report
     assert "• Закончился (WB) — нет в наличии" in report
     assert "• Всё сразу (Яндекс Маркет) — не в продаже, нет в наличии" in report
-    assert "Закончился (WB), нет в наличии, прибыль" in report
+    assert "🔴 Закончился (WB), нет в наличии, прибыль 0 ₽ — Товар закончился" in report
 
     offline = make_product(name="Снят и пуст", active=False, stock_qty=0)
     text = _telegram_product_report(offline, [], date(2026, 12, 30))
